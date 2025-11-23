@@ -1,0 +1,127 @@
+<!-- public/index.html -->
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>Shyncora (WebSocket)</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; margin:0; display:flex; height:100vh; }
+    #left { width:320px; border-right:1px solid #ddd; padding:12px; box-sizing:border-box; }
+    #chat { flex:1; display:flex; flex-direction:column; }
+    #messages { flex:1; overflow:auto; padding:12px; }
+    .msg { margin-bottom:8px; }
+    .msg .meta { font-size:12px; color:#666; }
+    .system { color:#0366d6; font-style:italic; }
+    #controls { display:flex; padding:12px; border-top:1px solid #eee; }
+    #text { flex:1; padding:8px; font-size:14px; }
+    #send { padding:8px 12px; margin-left:8px; }
+    #username { width:100%; padding:8px; margin-top:8px; box-sizing:border-box; }
+    :root {
+        color-scheme: light dark;
+    }
+  </style>
+</head>
+<body>
+  <div id="chat">
+    <div id="messages"></div>
+    <div id="controls">
+      <input id="text" placeholder="Escribe tu mensaje y presiona Enter o Enviar" />
+      <button id="send">Enviar</button>
+    </div>
+  </div>
+
+<script>
+  const messagesEl = document.getElementById('messages');
+  const textEl = document.getElementById('text');
+  const sendBtn = document.getElementById('send');
+  const usernameEl = document.getElementById('username');
+  const setNameBtn = document.getElementById('setName');
+
+  // Intentar obtener nombre desde query string: ?name=...
+  function qParam(name) {
+    const params = new URLSearchParams(location.search);
+    return params.get(name);
+  }
+  if (qParam('name')) usernameEl.value = qParam('name');
+
+  // Abrir WebSocket al mismo host
+  const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
+  const wsUrl = protocol + '://' + location.host;
+  const ws = new WebSocket(wsUrl);
+
+  function append(el) {
+    messagesEl.appendChild(el);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function renderMessage(obj) {
+    const div = document.createElement('div');
+    div.className = 'msg';
+    if (obj.type === 'system') {
+      div.classList.add('system');
+      div.textContent = `[${new Date(obj.ts).toLocaleTimeString()}] ${obj.text}`;
+    } else if (obj.type === 'message') {
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = `${obj.user} • ${new Date(obj.ts).toLocaleTimeString()}`;
+      const body = document.createElement('div');
+      body.textContent = obj.text;
+      div.appendChild(meta);
+      div.appendChild(body);
+    }
+    append(div);
+  }
+
+  ws.addEventListener('open', () => {
+    console.log('Conectado al servidor WebSocket.');
+    // Informar nombre si ya lo escribieron
+    if (usernameEl.value.trim()) {
+      ws.send(JSON.stringify({ type: 'init', username: usernameEl.value.trim() }));
+    }
+  });
+
+  ws.addEventListener('message', (ev) => {
+    let obj;
+    try { obj = JSON.parse(ev.data); } catch (e) { return; }
+    if (obj.type === 'history' && Array.isArray(obj.data)) {
+      // recibe historial: renderizar todo
+      obj.data.forEach(renderMessage);
+      // also show a divider
+      const divider = document.createElement('div');
+      divider.textContent = '--- historial recibido ---';
+      divider.style.fontStyle = 'italic';
+      divider.style.color = '#999';
+      append(divider);
+    } else if (obj.type === 'assigned-username') {
+      // servidor devuelve el nombre asignado
+      usernameEl.value = obj.username;
+    } else {
+      renderMessage(obj);
+    }
+  });
+
+  function sendMessage() {
+    const text = textEl.value.trim();
+    if (!text) return;
+    ws.send(JSON.stringify({ type: 'message', text }));
+    textEl.value = '';
+  }
+
+  sendBtn.addEventListener('click', () => sendMessage());
+  textEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') sendMessage();
+  });
+
+  setNameBtn.addEventListener('click', () => {
+    const name = usernameEl.value.trim();
+    ws.send(JSON.stringify({ type: 'init', username: name }));
+  });
+
+  // Try to gracefully notify on page unload (close)
+  window.addEventListener('beforeunload', () => {
+    try { ws.close(); } catch(e) {}
+  });
+</script>
+</body>
+</html>
